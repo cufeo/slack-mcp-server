@@ -148,7 +148,6 @@ func TestUnitListsWritesGatedByEnv(t *testing.T) {
 	req.Params.Arguments = map[string]any{"list_id": "F0CM4R8HKBP"}
 
 	t.Setenv("SLACK_MCP_LISTS_WRITE_TOOL", "")
-	t.Setenv("SLACK_MCP_ENABLED_TOOLS", "lists_list,lists_items_read")
 	_, err := h.writableList(req)
 	assert.ErrorContains(t, err, "disabled")
 
@@ -168,4 +167,61 @@ func TestUnitListsWritesGatedByEnv(t *testing.T) {
 	t.Setenv("SLACK_MCP_LISTS_WRITE_TOOL", "true")
 	_, err = h.writableList(req)
 	assert.NoError(t, err)
+
+	for _, off := range []string{"false", "0", "OFF"} {
+		t.Setenv("SLACK_MCP_LISTS_WRITE_TOOL", off)
+		_, err = h.writableList(req)
+		assert.ErrorContains(t, err, "disabled", off)
+		assert.False(t, ListsWritesOn(nil), off)
+	}
+}
+
+// The --enabled-tools flag never reaches SLACK_MCP_ENABLED_TOOLS, so the handler must use the list it was given.
+func TestUnitListsWritesOnFromEnabledToolsList(t *testing.T) {
+	t.Setenv("SLACK_MCP_LISTS_WRITE_TOOL", "")
+	t.Setenv("SLACK_MCP_ENABLED_TOOLS", "")
+	assert.False(t, ListsWritesOn([]string{"lists_list", "lists_items_read"}))
+	assert.True(t, ListsWritesOn([]string{"lists_list", "lists_item_add"}))
+
+	h := &ListsHandler{enabledTools: []string{"lists_item_update"}}
+	req := mcp.CallToolRequest{}
+	req.Params.Arguments = map[string]any{"list_id": "F0CM4R8HKBP"}
+	_, err := h.writableList(req)
+	assert.NoError(t, err)
+}
+
+func TestUnitListsCreateRefusedUnderAllowlist(t *testing.T) {
+	h := &ListsHandler{}
+	req := mcp.CallToolRequest{}
+	req.Params.Arguments = map[string]any{"name": "x"}
+
+	t.Setenv("SLACK_MCP_LISTS_WRITE_TOOL", "F0CM4R8HKBP")
+	_, err := h.ListsCreateHandler(t.Context(), req)
+	assert.ErrorContains(t, err, "named Lists only")
+
+	t.Setenv("SLACK_MCP_LISTS_WRITE_TOOL", "false")
+	_, err = h.ListsCreateHandler(t.Context(), req)
+	assert.ErrorContains(t, err, "disabled")
+}
+
+func TestUnitParseListIDIgnoresFInTeamID(t *testing.T) {
+	got, err := parseListID("https://x.slack.com/lists/T0FABCDE123/F07ZZZZZZZZ")
+	require.NoError(t, err)
+	assert.Equal(t, "F07ZZZZZZZZ", got)
+}
+
+func TestUnitTextColumnKeepsLongNumbersPlain(t *testing.T) {
+	cells, err := buildCells(testSchema, map[string]any{"Name": float64(20261201)}, "", testResolveUser)
+	require.NoError(t, err)
+	b, err := json.Marshal(cells[0]["rich_text"])
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"text":"20261201"`)
+}
+
+func TestUnitNumbersAcceptArraysAndStringsSkipBlanks(t *testing.T) {
+	cells, err := buildCells(testSchema, map[string]any{"Points": []any{float64(3)}, "Assignee": []any{"", "@jane"}}, "Rec0CLUNQ5T39", testResolveUser)
+	require.NoError(t, err)
+	m := cellsByColumn(t, cells)
+	assert.Equal(t, []float64{3}, m["Col0CM3T8QARH"]["number"])
+	assert.Equal(t, []string{"U0JANE0001"}, m["Col01"]["user"])
 }

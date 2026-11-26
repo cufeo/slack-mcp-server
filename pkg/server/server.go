@@ -605,7 +605,10 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 
 	// Slack Lists go through the internal lists.* API, which takes browser session tokens only.
 	if !provider.IsBotToken() && !provider.IsOAuth() {
-		listsHandler := handler.NewListsHandler(provider, logger)
+		listsHandler := handler.NewListsHandler(provider, logger, enabledTools)
+		listsWriteTool := func(name string) bool {
+			return handler.ListsWritesOn(enabledTools) && (len(enabledTools) == 0 || slices.Contains(enabledTools, name))
+		}
 		listIDParam := mcp.WithString("list_id",
 			mcp.Required(),
 			mcp.Description("List ID (F…) from lists_list, or the List's Slack link."),
@@ -635,7 +638,7 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 			), listsHandler.ListsItemsReadHandler)
 		}
 
-		if shouldAddTool(ToolListsItemAdd, enabledTools, "SLACK_MCP_LISTS_WRITE_TOOL") {
+		if listsWriteTool(ToolListsItemAdd) {
 			s.AddTool(mcp.NewTool(ToolListsItemAdd,
 				mcp.WithDescription("Add an item to a Slack List. Returns the new item's RowID."),
 				mcp.WithTitleAnnotation("Add Slack List Item"),
@@ -645,7 +648,7 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 			), listsHandler.ListsItemAddHandler)
 		}
 
-		if shouldAddTool(ToolListsItemUpdate, enabledTools, "SLACK_MCP_LISTS_WRITE_TOOL") {
+		if listsWriteTool(ToolListsItemUpdate) {
 			s.AddTool(mcp.NewTool(ToolListsItemUpdate,
 				mcp.WithDescription("Change fields of one Slack List item. Only the columns named in fields change."),
 				mcp.WithTitleAnnotation("Update Slack List Item"),
@@ -656,7 +659,7 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 			), listsHandler.ListsItemUpdateHandler)
 		}
 
-		if shouldAddTool(ToolListsItemDelete, enabledTools, "SLACK_MCP_LISTS_WRITE_TOOL") {
+		if listsWriteTool(ToolListsItemDelete) {
 			s.AddTool(mcp.NewTool(ToolListsItemDelete,
 				mcp.WithDescription("Delete items from a Slack List."),
 				mcp.WithTitleAnnotation("Delete Slack List Items"),
@@ -666,7 +669,7 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 			), listsHandler.ListsItemDeleteHandler)
 		}
 
-		if shouldAddTool(ToolListsCreate, enabledTools, "SLACK_MCP_LISTS_WRITE_TOOL") {
+		if listsWriteTool(ToolListsCreate) {
 			s.AddTool(mcp.NewTool(ToolListsCreate,
 				mcp.WithDescription("Create a new Slack List, private to you until you share it. Returns its ListID and link."),
 				mcp.WithTitleAnnotation("Create Slack List"),

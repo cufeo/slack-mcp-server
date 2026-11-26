@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,28 +23,33 @@ import (
 const listsWriteEnv = "SLACK_MCP_LISTS_WRITE_TOOL"
 
 var (
-	listIDRe = regexp.MustCompile(`F[A-Z0-9]{8,}`)
-	rowIDRe  = regexp.MustCompile(`^Rec[A-Z0-9]{8,}$`)
-	userIDRe = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
-	dateRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	listIDRe   = regexp.MustCompile(`^F[A-Z0-9]{8,}$`)
+	listLinkRe = regexp.MustCompile(`/lists/[A-Z0-9]+/(F[A-Z0-9]{8,})`)
+	rowIDRe    = regexp.MustCompile(`^Rec[A-Z0-9]{8,}$`)
+	userIDRe   = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
+	dateRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
 
 type ListsHandler struct {
-	apiProvider *provider.ApiProvider
-	logger      *zap.Logger
+	apiProvider  *provider.ApiProvider
+	logger       *zap.Logger
+	enabledTools []string
 }
 
-func NewListsHandler(apiProvider *provider.ApiProvider, logger *zap.Logger) *ListsHandler {
-	return &ListsHandler{apiProvider: apiProvider, logger: logger}
+func NewListsHandler(apiProvider *provider.ApiProvider, logger *zap.Logger, enabledTools []string) *ListsHandler {
+	return &ListsHandler{apiProvider: apiProvider, logger: logger, enabledTools: enabledTools}
 }
 
-// parseListID accepts a bare F… id or any Slack Lists permalink.
+// parseListID accepts a bare F… id or a Slack Lists link; the link's team id can itself contain F….
 func parseListID(s string) (string, error) {
-	id := listIDRe.FindString(strings.TrimSpace(s))
-	if id == "" {
-		return "", fmt.Errorf("list_id %q is not a List id (F…) or a Slack Lists link", s)
+	s = strings.TrimSpace(s)
+	if m := listLinkRe.FindStringSubmatch(s); m != nil {
+		return m[1], nil
 	}
-	return id, nil
+	if listIDRe.MatchString(s) {
+		return s, nil
+	}
+	return "", fmt.Errorf("list_id %q is not a List id (F…) or a Slack Lists link", s)
 }
 
 func (h *ListsHandler) userName(id string) string {
@@ -177,23 +183,51 @@ func (h *ListsHandler) ListsItemDeleteHandler(ctx context.Context, request mcp.C
 }
 
 func (h *ListsHandler) ListsCreateHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if !listsWriteEnabled() {
+	on, config := listsWriteConfig(h.enabledTools)
+	if !on {
 		return nil, writeDisabledErr()
+	}
+	if config != "true" && config != "1" && !strings.HasPrefix(config, "!") {
+		return nil, fmt.Errorf("%s allows writes to named Lists only, so creating a List is not allowed", listsWriteEnv)
 	}
 	name := strings.TrimSpace(request.GetString("name", ""))
 	if name == "" {
 		return nil, errors.New("name is required")
 	}
 	f, err := h.apiProvider.Slack().ListsCreate(ctx, name, request.GetBool("todo", false))
+	if err != nil && f.ID != "" {
+		// The List exists; failing the call would make a retry create a second one.
+		return mcp.NewToolResultText(fmt.Sprintf("Created List %s (%s): %s, but adding the to-do columns failed: %v", f.Title, f.ID, f.Permalink, err)), nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to create List: %v", err)
 	}
 	return mcp.NewToolResultText(fmt.Sprintf("Created List %s (%s), private to you: %s", f.Title, f.ID, f.Permalink)), nil
 }
 
-func listsWriteEnabled() bool {
-	enabled := os.Getenv("SLACK_MCP_ENABLED_TOOLS")
-	return os.Getenv(listsWriteEnv) != "" || strings.Contains(enabled, "lists_item_") || strings.Contains(enabled, "lists_create")
+var listsWriteTools = []string{"lists_item_add", "lists_item_update", "lists_item_delete", "lists_create"}
+
+// listsWriteConfig reports whether Lists writes are on and the allowlist config they run under.
+func listsWriteConfig(enabledTools []string) (bool, string) {
+	env := strings.TrimSpace(os.Getenv(listsWriteEnv))
+	switch strings.ToLower(env) {
+	case "false", "0", "no", "off":
+		return false, ""
+	case "":
+		for _, t := range enabledTools {
+			if slices.Contains(listsWriteTools, t) {
+				return true, "true"
+			}
+		}
+		return false, ""
+	}
+	return true, env
+}
+
+// ListsWritesOn decides whether the Lists write tools are registered at all.
+func ListsWritesOn(enabledTools []string) bool {
+	on, _ := listsWriteConfig(enabledTools)
+	return on
 }
 
 func writeDisabledErr() error {
@@ -201,14 +235,15 @@ func writeDisabledErr() error {
 }
 
 func (h *ListsHandler) writableList(request mcp.CallToolRequest) (string, error) {
-	if !listsWriteEnabled() {
+	on, config := listsWriteConfig(h.enabledTools)
+	if !on {
 		return "", writeDisabledErr()
 	}
 	listID, err := parseListID(request.GetString("list_id", ""))
 	if err != nil {
 		return "", err
 	}
-	if !isChannelAllowedForConfig(listID, os.Getenv(listsWriteEnv)) {
+	if !isChannelAllowedForConfig(listID, config) {
 		return "", fmt.Errorf("writes to List %s are not allowed by %s", listID, listsWriteEnv)
 	}
 	return listID, nil
@@ -378,8 +413,10 @@ func asString(v any) (string, error) {
 		return "", nil
 	case string:
 		return x, nil
-	case float64, bool:
-		return fmt.Sprint(x), nil
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64), nil
+	case bool:
+		return strconv.FormatBool(x), nil
 	}
 	return "", fmt.Errorf("expected text, got %T", v)
 }
@@ -417,7 +454,9 @@ func asStrings(v any) ([]string, error) {
 			if !ok {
 				return nil, fmt.Errorf("expected strings, got %T", e)
 			}
-			out = append(out, strings.TrimSpace(s))
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
 		}
 	default:
 		return nil, fmt.Errorf("expected a string or a list of strings, got %T", v)
@@ -429,6 +468,16 @@ func asNumbers(v any) ([]float64, error) {
 	switch x := v.(type) {
 	case nil:
 		return []float64{}, nil
+	case []any:
+		out := make([]float64, 0, len(x))
+		for _, e := range x {
+			n, err := asNumbers(e)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, n...)
+		}
+		return out, nil
 	case float64:
 		return []float64{x}, nil
 	case string:
