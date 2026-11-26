@@ -250,6 +250,13 @@ type SlackAPI interface {
 	SavedList(ctx context.Context, filter string, limit int, cursor string) (edge.SavedListResponse, error)
 	SavedUpdate(ctx context.Context, itemType, itemID, ts, mark string, dateDue int64) error
 	SavedClearCompleted(ctx context.Context) error
+	ListsList(ctx context.Context, page, count int) ([]edge.ListFile, int, error)
+	ListsInfo(ctx context.Context, listID string) (edge.ListFile, error)
+	ListsRecordsList(ctx context.Context, listID string, limit int, cursor string) (edge.ListsRecordsListResponse, error)
+	ListsRecordsCreate(ctx context.Context, listID string, initialFields []edge.ListCell) (edge.ListRecord, error)
+	ListsCellsUpdate(ctx context.Context, listID string, cells []edge.ListCell) error
+	ListsRecordsDelete(ctx context.Context, listID string, rowIDs []string) error
+	ListsCreate(ctx context.Context, name string, todo bool) (edge.ListFile, error)
 
 	// User groups API methods
 	GetUserGroupsContext(ctx context.Context, options ...slack.GetUserGroupsOption) ([]slack.UserGroup, error)
@@ -579,6 +586,34 @@ func (c *MCPSlackClient) SavedUpdate(ctx context.Context, itemType, itemID, ts, 
 
 func (c *MCPSlackClient) SavedClearCompleted(ctx context.Context) error {
 	return c.edgeClient.SavedClearCompleted(ctx)
+}
+
+func (c *MCPSlackClient) ListsList(ctx context.Context, page, count int) ([]edge.ListFile, int, error) {
+	return c.edgeClient.ListsList(ctx, page, count)
+}
+
+func (c *MCPSlackClient) ListsInfo(ctx context.Context, listID string) (edge.ListFile, error) {
+	return c.edgeClient.ListsInfo(ctx, listID)
+}
+
+func (c *MCPSlackClient) ListsRecordsList(ctx context.Context, listID string, limit int, cursor string) (edge.ListsRecordsListResponse, error) {
+	return c.edgeClient.ListsRecordsList(ctx, listID, limit, cursor)
+}
+
+func (c *MCPSlackClient) ListsRecordsCreate(ctx context.Context, listID string, initialFields []edge.ListCell) (edge.ListRecord, error) {
+	return c.edgeClient.ListsRecordsCreate(ctx, listID, initialFields)
+}
+
+func (c *MCPSlackClient) ListsCellsUpdate(ctx context.Context, listID string, cells []edge.ListCell) error {
+	return c.edgeClient.ListsCellsUpdate(ctx, listID, cells)
+}
+
+func (c *MCPSlackClient) ListsRecordsDelete(ctx context.Context, listID string, rowIDs []string) error {
+	return c.edgeClient.ListsRecordsDelete(ctx, listID, rowIDs)
+}
+
+func (c *MCPSlackClient) ListsCreate(ctx context.Context, name string, todo bool) (edge.ListFile, error) {
+	return c.edgeClient.ListsCreate(ctx, name, todo)
 }
 
 func (c *MCPSlackClient) GetUserGroupsContext(ctx context.Context, options ...slack.GetUserGroupsOption) ([]slack.UserGroup, error) {

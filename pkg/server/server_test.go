@@ -116,6 +116,12 @@ func TestValidToolNames(t *testing.T) {
 			ToolSavedList:                   true,
 			ToolSavedUpdate:                 true,
 			ToolSavedClearCompleted:         true,
+			ToolListsList:                   true,
+			ToolListsItemsRead:              true,
+			ToolListsItemAdd:                true,
+			ToolListsItemUpdate:             true,
+			ToolListsItemDelete:             true,
+			ToolListsCreate:                 true,
 		}
 
 		assert.Equal(t, len(expectedTools), len(ValidToolNames), "ValidToolNames should have %d tools", len(expectedTools))
@@ -148,6 +154,12 @@ func TestValidToolNames(t *testing.T) {
 		assert.Equal(t, "saved_list", ToolSavedList)
 		assert.Equal(t, "saved_update", ToolSavedUpdate)
 		assert.Equal(t, "saved_clear_completed", ToolSavedClearCompleted)
+		assert.Equal(t, "lists_list", ToolListsList)
+		assert.Equal(t, "lists_items_read", ToolListsItemsRead)
+		assert.Equal(t, "lists_item_add", ToolListsItemAdd)
+		assert.Equal(t, "lists_item_update", ToolListsItemUpdate)
+		assert.Equal(t, "lists_item_delete", ToolListsItemDelete)
+		assert.Equal(t, "lists_create", ToolListsCreate)
 	})
 }
 

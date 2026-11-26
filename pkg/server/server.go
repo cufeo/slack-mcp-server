@@ -47,6 +47,12 @@ const (
 	ToolSavedList                   = "saved_list"
 	ToolSavedUpdate                 = "saved_update"
 	ToolSavedClearCompleted         = "saved_clear_completed"
+	ToolListsList                   = "lists_list"
+	ToolListsItemsRead              = "lists_items_read"
+	ToolListsItemAdd                = "lists_item_add"
+	ToolListsItemUpdate             = "lists_item_update"
+	ToolListsItemDelete             = "lists_item_delete"
+	ToolListsCreate                 = "lists_create"
 )
 
 var ValidToolNames = []string{
@@ -72,6 +78,12 @@ var ValidToolNames = []string{
 	ToolSavedList,
 	ToolSavedUpdate,
 	ToolSavedClearCompleted,
+	ToolListsList,
+	ToolListsItemsRead,
+	ToolListsItemAdd,
+	ToolListsItemUpdate,
+	ToolListsItemDelete,
+	ToolListsCreate,
 }
 
 func ValidateEnabledTools(tools []string) error {
@@ -588,6 +600,80 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 				mcp.WithTitleAnnotation("Clear Completed Saved Items"),
 				mcp.WithDestructiveHintAnnotation(true),
 			), savedHandler.SavedClearCompletedHandler)
+		}
+	}
+
+	// Slack Lists go through the internal lists.* API, which takes browser session tokens only.
+	if !provider.IsBotToken() && !provider.IsOAuth() {
+		listsHandler := handler.NewListsHandler(provider, logger)
+		listIDParam := mcp.WithString("list_id",
+			mcp.Required(),
+			mcp.Description("List ID (F…) from lists_list, or the List's Slack link."),
+		)
+		fieldsDesc := "Object of column name to value, e.g. {\"Name\":\"Fix login\",\"Status\":\"In progress\",\"Assignee\":\"@jane\",\"Due date\":\"2026-12-01\",\"Completed\":false}. " +
+			"Columns match by name (case-insensitive) or column ID. Text takes a string; checkbox true/false; person a user ID or username (comma-separated or an array for several); " +
+			"date YYYY-MM-DD; select an option label; number and rating a number. null clears a cell. Message, link, email, phone, channel and attachment columns cannot be written yet."
+
+		if shouldAddTool(ToolListsList, enabledTools, "") {
+			s.AddTool(mcp.NewTool(ToolListsList,
+				mcp.WithDescription("List the Slack Lists you can see in the workspace, newest first, as CSV: ListID, Title, Owner, Created, Items, Permalink."),
+				mcp.WithTitleAnnotation("List Slack Lists"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithString("query", mcp.Description("Only Lists whose title contains this text (case-insensitive).")),
+				mcp.WithNumber("limit", mcp.Description("Maximum number of Lists to return. Default 50."), mcp.DefaultNumber(50)),
+			), listsHandler.ListsListHandler)
+		}
+
+		if shouldAddTool(ToolListsItemsRead, enabledTools, "") {
+			s.AddTool(mcp.NewTool(ToolListsItemsRead,
+				mcp.WithDescription("Read a Slack List: its columns (name, type, select options) and its items as CSV with one column per List column. RowID identifies an item for lists_item_update and lists_item_delete."),
+				mcp.WithTitleAnnotation("Read Slack List Items"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				listIDParam,
+				mcp.WithNumber("limit", mcp.Description("Maximum number of items to return. Default 100."), mcp.DefaultNumber(100)),
+				mcp.WithString("cursor", mcp.Description("next_cursor from a previous call, for the next page.")),
+			), listsHandler.ListsItemsReadHandler)
+		}
+
+		if shouldAddTool(ToolListsItemAdd, enabledTools, "SLACK_MCP_LISTS_WRITE_TOOL") {
+			s.AddTool(mcp.NewTool(ToolListsItemAdd,
+				mcp.WithDescription("Add an item to a Slack List. Returns the new item's RowID."),
+				mcp.WithTitleAnnotation("Add Slack List Item"),
+				mcp.WithDestructiveHintAnnotation(false),
+				listIDParam,
+				mcp.WithObject("fields", mcp.Description(fieldsDesc)),
+			), listsHandler.ListsItemAddHandler)
+		}
+
+		if shouldAddTool(ToolListsItemUpdate, enabledTools, "SLACK_MCP_LISTS_WRITE_TOOL") {
+			s.AddTool(mcp.NewTool(ToolListsItemUpdate,
+				mcp.WithDescription("Change fields of one Slack List item. Only the columns named in fields change."),
+				mcp.WithTitleAnnotation("Update Slack List Item"),
+				mcp.WithDestructiveHintAnnotation(true),
+				listIDParam,
+				mcp.WithString("row_id", mcp.Required(), mcp.Description("Item RowID (Rec…) from lists_items_read.")),
+				mcp.WithObject("fields", mcp.Required(), mcp.Description(fieldsDesc)),
+			), listsHandler.ListsItemUpdateHandler)
+		}
+
+		if shouldAddTool(ToolListsItemDelete, enabledTools, "SLACK_MCP_LISTS_WRITE_TOOL") {
+			s.AddTool(mcp.NewTool(ToolListsItemDelete,
+				mcp.WithDescription("Delete items from a Slack List."),
+				mcp.WithTitleAnnotation("Delete Slack List Items"),
+				mcp.WithDestructiveHintAnnotation(true),
+				listIDParam,
+				mcp.WithString("row_ids", mcp.Required(), mcp.Description("Comma-separated item RowIDs (Rec…) from lists_items_read.")),
+			), listsHandler.ListsItemDeleteHandler)
+		}
+
+		if shouldAddTool(ToolListsCreate, enabledTools, "SLACK_MCP_LISTS_WRITE_TOOL") {
+			s.AddTool(mcp.NewTool(ToolListsCreate,
+				mcp.WithDescription("Create a new Slack List, private to you until you share it. Returns its ListID and link."),
+				mcp.WithTitleAnnotation("Create Slack List"),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithString("name", mcp.Required(), mcp.Description("Title of the new List.")),
+				mcp.WithBoolean("todo", mcp.Description("If true, add the to-do columns: Completed, Assignee and Due Date."), mcp.DefaultBool(false)),
+			), listsHandler.ListsCreateHandler)
 		}
 	}
 
