@@ -16,10 +16,22 @@ import (
 type ListChoice struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
+	Color string `json:"color,omitempty"`
 }
 
 type ListColumnOptions struct {
 	Choices []ListChoice `json:"choices,omitempty"`
+	Format  string       `json:"format,omitempty"`
+	// Raw is every option as Slack sent it: lists.columns.update replaces options whole.
+	Raw map[string]any `json:"-"`
+}
+
+func (o *ListColumnOptions) UnmarshalJSON(b []byte) error {
+	type plain ListColumnOptions
+	if err := json.Unmarshal(b, (*plain)(o)); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &o.Raw)
 }
 
 type ListColumn struct {
@@ -49,6 +61,11 @@ type ListMessageRef struct {
 	Value string `json:"value"`
 }
 
+type ListLink struct {
+	OriginalURL string `json:"originalUrl"`
+	DisplayName string `json:"displayName,omitempty"`
+}
+
 type ListField struct {
 	ColumnID string           `json:"column_id"`
 	Key      string           `json:"key"`
@@ -61,6 +78,10 @@ type ListField struct {
 	Number   []float64        `json:"number,omitempty"`
 	Rating   []float64        `json:"rating,omitempty"`
 	Message  []ListMessageRef `json:"message,omitempty"`
+	Link     []ListLink       `json:"link,omitempty"`
+	Email    []string         `json:"email,omitempty"`
+	Phone    []string         `json:"phone,omitempty"`
+	Channel  []string         `json:"channel,omitempty"`
 }
 
 type ListRecord struct {
@@ -195,4 +216,49 @@ func (cl *Client) ListsCreate(ctx context.Context, name string, todo bool) (List
 		return r.List, err
 	}
 	return t.List, nil
+}
+
+func setOptions(form url.Values, options map[string]any) error {
+	if options == nil {
+		return nil
+	}
+	b, err := json.Marshal(options)
+	if err != nil {
+		return err
+	}
+	form.Set("options", string(b))
+	return nil
+}
+
+// ListsColumnsCreate adds a column; nil options take Slack's defaults for the type.
+func (cl *Client) ListsColumnsCreate(ctx context.Context, listID, name, colType string, options map[string]any) (ListFile, error) {
+	form := url.Values{"list_id": {listID}, "name": {name}, "type": {colType}}
+	if err := setOptions(form, options); err != nil {
+		return ListFile{}, err
+	}
+	var r listsCreateResponse
+	err := cl.postLists(ctx, "lists.columns.create", form, &r)
+	return r.List, err
+}
+
+// ListsColumnsUpdate changes the column with this key; empty name or type and nil options stay as they are.
+func (cl *Client) ListsColumnsUpdate(ctx context.Context, listID, key, name, colType string, options map[string]any) (ListFile, error) {
+	form := url.Values{"list_id": {listID}, "key": {key}}
+	if name != "" {
+		form.Set("name", name)
+	}
+	if colType != "" {
+		form.Set("type", colType)
+	}
+	if err := setOptions(form, options); err != nil {
+		return ListFile{}, err
+	}
+	var r listsCreateResponse
+	err := cl.postLists(ctx, "lists.columns.update", form, &r)
+	return r.List, err
+}
+
+func (cl *Client) ListsColumnsDelete(ctx context.Context, listID, key string) error {
+	var r baseResponse
+	return cl.postLists(ctx, "lists.columns.delete", url.Values{"list_id": {listID}, "key": {key}}, &r)
 }

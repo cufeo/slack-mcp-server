@@ -236,19 +236,22 @@ Clear all completed saved items from the "Save for Later" panel. This is a bulk 
 
 - **Parameters:** None.
 
-### 19–24. Slack Lists: `lists_list`, `lists_items_read`, `lists_item_add`, `lists_item_update`, `lists_item_delete`, `lists_create`
+### 19–27. Slack Lists: `lists_list`, `lists_items_read`, `lists_item_add`, `lists_item_update`, `lists_item_delete`, `lists_create`, `lists_column_add`, `lists_column_update`, `lists_column_delete`
 Read and edit Slack Lists. These use the internal `lists.*` API the Slack web client uses, because the public `slackLists.*` API refuses browser session tokens (`not_allowed_token_type`). Being internal, it can change without notice.
 
-> **Note:** These tools require browser session tokens (`xoxc`/`xoxd`). The four write tools are off by default; enable them with `SLACK_MCP_LISTS_WRITE_TOOL`.
+> **Note:** These tools require browser session tokens (`xoxc`/`xoxd`). The write tools are off by default; enable them with `SLACK_MCP_LISTS_WRITE_TOOL`.
 
 - `lists_list` — Lists you can see, newest first. Parameters: `query` (title contains), `limit` (default 50).
-- `lists_items_read` — a List's columns (name, type, select options) and its items as CSV, one column per List column. Parameters: `list_id` (`F…` or the List's link, required), `limit` (default 100), `cursor`.
+- `lists_items_read` — a List's columns (name, type, select options, whether a cell takes several values) and its items as CSV, one column per List column. Parameters: `list_id` (`F…` or the List's link, required), `limit` (default 100), `cursor`.
 - `lists_item_add` — add an item. Parameters: `list_id`, `fields`.
 - `lists_item_update` — change the named fields of one item. Parameters: `list_id`, `row_id` (`Rec…`), `fields`.
 - `lists_item_delete` — delete items. Parameters: `list_id`, `row_ids` (comma-separated).
 - `lists_create` — a new List, private to you. Parameters: `name`, `todo` (add the Completed, Assignee and Due Date columns).
+- `lists_column_add` — add a column. Parameters: `list_id`, `name`, `type` (`text`, `number`, `select`, `multi_select`, `date`, `person`, `checkbox`, `link`, `email`, `phone`, `channel`, `rating`, `attachment`), `options` (a select's labels), `multiple` (select, person and channel: several values per cell).
+- `lists_column_update` — rename a column, change its type, set a select's options or `multiple`. Parameters: `list_id`, `column` (name or ID), `name`, `type`, `options`, `multiple`. `options` becomes the whole option list; labels already there keep their colour and the items holding them. Changing the type blanks values Slack cannot convert. The primary column's type cannot change.
+- `lists_column_delete` — delete a column and its values. Parameters: `list_id`, `column`. The primary column cannot be deleted.
 
-`fields` is an object of column name (or column ID) to a plain value: text a string, checkbox `true`/`false`, person a user ID or username (several as an array or comma-separated), date `YYYY-MM-DD`, select an option label, number and rating a number. `null` clears a cell. Message, link, email, phone, channel and attachment columns are read-only for now.
+`fields` is an object of column name (or column ID) to a plain value: text a string, checkbox `true`/`false`, person a user ID or username (several as an array or comma-separated), date `YYYY-MM-DD`, select an option label, number and rating a number, link a URL or `{"url": "https://…", "name": "shown text"}`, email an address, phone a number, channel a channel ID or `#name`. `null` clears a cell. Message and attachment columns are read-only.
 
 ## Resources
 
@@ -305,7 +308,7 @@ Fetches a CSV directory of all users in the workspace.
 | `SLACK_MCP_ADD_MESSAGE_MARK`      | No        | `nil`                     | When `conversations_add_message` is enabled (via `SLACK_MCP_ADD_MESSAGE_TOOL` or `SLACK_MCP_ENABLED_TOOLS`), setting this to `true` will automatically mark sent messages as read.                                                                                                        |
 | `SLACK_MCP_ADD_MESSAGE_UNFURLING` | No        | `nil`                     | Enable to let Slack unfurl posted links or set comma-separated list of domains e.g. `github.com,slack.com` to whitelist unfurling only for them. If text contains whitelisted and unknown domain unfurling will be disabled for security reasons.                                         |
 | `SLACK_MCP_REACTION_TOOL`        | No        | `nil`                     | Enable `reactions_add` and `reactions_remove` tools by setting to `true` for all channels, a comma-separated list of channel IDs to whitelist specific channels, or use `!` before a channel ID to allow all except specified ones. If empty, the tools are only registered when explicitly listed in `SLACK_MCP_ENABLED_TOOLS`. |
-| `SLACK_MCP_LISTS_WRITE_TOOL`     | No        | `nil`                     | Enable the Slack Lists write tools (`lists_item_add`, `lists_item_update`, `lists_item_delete`, `lists_create`) by setting to `true` for all Lists, a comma-separated list of List IDs (`F…`) to allow only those, or `!` before a List ID to allow all except it. `lists_create` needs `true` or a `!` list, since an allowlist names Lists that already exist. `false` or `0` turns all four off. If empty, the tools are only registered when explicitly listed in `SLACK_MCP_ENABLED_TOOLS`. |
+| `SLACK_MCP_LISTS_WRITE_TOOL`     | No        | `nil`                     | Enable the Slack Lists write tools (`lists_item_add`, `lists_item_update`, `lists_item_delete`, `lists_create`, `lists_column_add`, `lists_column_update`, `lists_column_delete`) by setting to `true` for all Lists, a comma-separated list of List IDs (`F…`) to allow only those, or `!` before a List ID to allow all except it. `lists_create` needs `true` or a `!` list, since an allowlist names Lists that already exist. `false` or `0` turns them all off. If empty, the tools are only registered when explicitly listed in `SLACK_MCP_ENABLED_TOOLS`. |
 | `SLACK_MCP_ATTACHMENT_TOOL`      | No        | `nil`                     | Enable the `attachment_get_data` tool by setting to `true`, `1`, or `yes`. Does not support channel-level restrictions. If empty, the tool is only registered when explicitly listed in `SLACK_MCP_ENABLED_TOOLS`. |
 | `SLACK_MCP_MARK_TOOL`             | No        | `nil`                     | Enable the `conversations_mark` tool by setting to `true` or `1`. Disabled by default to prevent accidental marking of messages as read.                                                                                                                                                  |
 | `SLACK_MCP_USERS_CACHE`           | No        | `~/Library/Caches/slack-mcp-server/users_cache.json` (macOS)<br>`~/.cache/slack-mcp-server/users_cache.json` (Linux)<br>`%LocalAppData%/slack-mcp-server/users_cache.json` (Windows) | Path to the users cache file. Used to cache Slack user information to avoid repeated API calls on startup. |

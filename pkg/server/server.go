@@ -53,6 +53,9 @@ const (
 	ToolListsItemUpdate             = "lists_item_update"
 	ToolListsItemDelete             = "lists_item_delete"
 	ToolListsCreate                 = "lists_create"
+	ToolListsColumnAdd              = "lists_column_add"
+	ToolListsColumnUpdate           = "lists_column_update"
+	ToolListsColumnDelete           = "lists_column_delete"
 )
 
 var ValidToolNames = []string{
@@ -84,6 +87,9 @@ var ValidToolNames = []string{
 	ToolListsItemUpdate,
 	ToolListsItemDelete,
 	ToolListsCreate,
+	ToolListsColumnAdd,
+	ToolListsColumnUpdate,
+	ToolListsColumnDelete,
 }
 
 func ValidateEnabledTools(tools []string) error {
@@ -615,7 +621,8 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 		)
 		fieldsDesc := "Object of column name to value, e.g. {\"Name\":\"Fix login\",\"Status\":\"In progress\",\"Assignee\":\"@jane\",\"Due date\":\"2026-12-01\",\"Completed\":false}. " +
 			"Columns match by name (case-insensitive) or column ID. Text takes a string; checkbox true/false; person a user ID or username (comma-separated or an array for several); " +
-			"date YYYY-MM-DD; select an option label; number and rating a number. null clears a cell. Message, link, email, phone, channel and attachment columns cannot be written yet."
+			"date YYYY-MM-DD; select an option label; number and rating a number; link a URL or {\"url\":\"https://…\",\"name\":\"shown text\"}; email an address; phone a number; " +
+			"channel a channel ID or #name. null clears a cell. Message and attachment columns cannot be written. A column the List lacks can be added with lists_column_add."
 
 		if shouldAddTool(ToolListsList, enabledTools, "") {
 			s.AddTool(mcp.NewTool(ToolListsList,
@@ -629,7 +636,7 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 
 		if shouldAddTool(ToolListsItemsRead, enabledTools, "") {
 			s.AddTool(mcp.NewTool(ToolListsItemsRead,
-				mcp.WithDescription("Read a Slack List: its columns (name, type, select options) and its items as CSV with one column per List column. RowID identifies an item for lists_item_update and lists_item_delete."),
+				mcp.WithDescription("Read a Slack List: its columns (name, type, select options, whether a cell takes several values) and its items as CSV with one column per List column. RowID identifies an item for lists_item_update and lists_item_delete."),
 				mcp.WithTitleAnnotation("Read Slack List Items"),
 				mcp.WithReadOnlyHintAnnotation(true),
 				listIDParam,
@@ -667,6 +674,48 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 				listIDParam,
 				mcp.WithString("row_ids", mcp.Required(), mcp.Description("Comma-separated item RowIDs (Rec…) from lists_items_read.")),
 			), listsHandler.ListsItemDeleteHandler)
+		}
+
+		columnParam := mcp.WithString("column", mcp.Required(), mcp.Description("The column to change: its name (case-insensitive) or column ID, from lists_items_read."))
+		optionsDesc := "Select columns only: the option labels, in order, as an array or comma-separated. This becomes the whole option list: labels already there keep their colour and the items that hold them; a label left out is removed."
+		multipleDesc := "Select, person and channel columns: true lets a cell hold several values, false only one."
+
+		if listsWriteTool(ToolListsColumnAdd) {
+			s.AddTool(mcp.NewTool(ToolListsColumnAdd,
+				mcp.WithDescription("Add a column to a Slack List. Returns the List's columns after the change."),
+				mcp.WithTitleAnnotation("Add Slack List Column"),
+				mcp.WithDestructiveHintAnnotation(false),
+				listIDParam,
+				mcp.WithString("name", mcp.Required(), mcp.Description("Column name; must differ from the List's other column names.")),
+				mcp.WithString("type", mcp.Required(), mcp.Description("text, number, select, multi_select, date, person, checkbox, link, email, phone, channel, rating or attachment.")),
+				mcp.WithArray("options", mcp.Description(optionsDesc), mcp.WithStringItems()),
+				mcp.WithBoolean("multiple", mcp.Description(multipleDesc)),
+			), listsHandler.ListsColumnAddHandler)
+		}
+
+		if listsWriteTool(ToolListsColumnUpdate) {
+			s.AddTool(mcp.NewTool(ToolListsColumnUpdate,
+				mcp.WithDescription("Rename a Slack List column, change its type, set a select column's options, or switch between one and several values. Only what you pass changes. "+
+					"Changing the type blanks every value Slack cannot convert (an email column turned to text loses its addresses), so read the items first; the primary column's type cannot change. Returns the List's columns after the change."),
+				mcp.WithTitleAnnotation("Update Slack List Column"),
+				mcp.WithDestructiveHintAnnotation(true),
+				listIDParam,
+				columnParam,
+				mcp.WithString("name", mcp.Description("New column name.")),
+				mcp.WithString("type", mcp.Description("New type, as for lists_column_add.")),
+				mcp.WithArray("options", mcp.Description(optionsDesc), mcp.WithStringItems()),
+				mcp.WithBoolean("multiple", mcp.Description(multipleDesc)),
+			), listsHandler.ListsColumnUpdateHandler)
+		}
+
+		if listsWriteTool(ToolListsColumnDelete) {
+			s.AddTool(mcp.NewTool(ToolListsColumnDelete,
+				mcp.WithDescription("Delete a column from a Slack List, with its value in every item. The primary column cannot be deleted."),
+				mcp.WithTitleAnnotation("Delete Slack List Column"),
+				mcp.WithDestructiveHintAnnotation(true),
+				listIDParam,
+				columnParam,
+			), listsHandler.ListsColumnDeleteHandler)
 		}
 
 		if listsWriteTool(ToolListsCreate) {
