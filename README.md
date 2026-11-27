@@ -242,16 +242,16 @@ Read and edit Slack Lists. These use the internal `lists.*` API the Slack web cl
 > **Note:** These tools require browser session tokens (`xoxc`/`xoxd`). The write tools are off by default; enable them with `SLACK_MCP_LISTS_WRITE_TOOL`.
 
 - `lists_list` — Lists you can see, newest first. Parameters: `query` (title contains), `limit` (default 50).
-- `lists_items_read` — a List's columns (name, type, select options, whether a cell takes several values) and its items as CSV, one column per List column. Parameters: `list_id` (`F…` or the List's link, required), `limit` (default 100), `cursor`.
+- `lists_items_read` — a List's columns in the order its grid shows them (name, type, select options, whether a cell takes several values, whether it wraps) and its items as CSV, one column per List column; text cells read as markdown. Parameters: `list_id` (`F…` or the List's link, required), `limit` (default 100), `cursor`.
 - `lists_item_add` — add an item. Parameters: `list_id`, `fields`.
 - `lists_item_update` — change the named fields of one item. Parameters: `list_id`, `row_id` (`Rec…`), `fields`.
 - `lists_item_delete` — delete items. Parameters: `list_id`, `row_ids` (comma-separated).
 - `lists_create` — a new List, private to you. Parameters: `name`, `todo` (add the Completed, Assignee and Due Date columns).
 - `lists_column_add` — add a column. Parameters: `list_id`, `name`, `type` (`text`, `number`, `select`, `multi_select`, `date`, `person`, `checkbox`, `link`, `email`, `phone`, `channel`, `rating`, `attachment`), `options` (a select's labels), `multiple` (select, person and channel: several values per cell).
-- `lists_column_update` — rename a column, change its type, set a select's options or `multiple`. Parameters: `list_id`, `column` (name or ID), `name`, `type`, `options`, `multiple`. `options` becomes the whole option list; labels already there keep their colour and the items holding them. Changing the type blanks values Slack cannot convert. The primary column's type cannot change.
+- `lists_column_update` — rename a column, change its type, set a select's options or `multiple`, move it in the grid or wrap its text. Parameters: `list_id`, `column` (name or ID), `name`, `type`, `options`, `multiple`, `position` (1-based place in the All items grid; the primary column stays first), `wrap`. `options` becomes the whole option list; labels already there keep their colour and the items holding them. Changing the type blanks values Slack cannot convert. The primary column's type cannot change.
 - `lists_column_delete` — delete a column and its values. Parameters: `list_id`, `column`. The primary column cannot be deleted.
 
-`fields` is an object of column name (or column ID) to a plain value: text a string, checkbox `true`/`false`, person a user ID or username (several as an array or comma-separated), date `YYYY-MM-DD`, select an option label, number and rating a number, link a URL or `{"url": "https://…", "name": "shown text"}`, email an address, phone a number, channel a channel ID or `#name`. `null` clears a cell. Message and attachment columns are read-only.
+`fields` is an object of column name (or column ID) to a plain value: text markdown (`[shown text](https://…)` and bare URLs become links, `<@U…>`/`<#C…>` mentions, `**bold**`, `_italic_`, `` `code` ``, `~~strike~~`, lines starting `• `, `- ` or `1. ` become a list; it reads back the same, bullets as `• `), checkbox `true`/`false`, person a user ID or username (several as an array or comma-separated), date `YYYY-MM-DD`, select an option label, number and rating a number, link a URL, `[shown text](URL)` or `{"url": "https://…", "name": "shown text"}`, or an array of those for several links, email an address, phone a number, channel a channel ID or `#name`. `null` clears a cell. Message and attachment columns are read-only.
 
 ## Resources
 

@@ -620,8 +620,9 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 			mcp.Description("List ID (F…) from lists_list, or the List's Slack link."),
 		)
 		fieldsDesc := "Object of column name to value, e.g. {\"Name\":\"Fix login\",\"Status\":\"In progress\",\"Assignee\":\"@jane\",\"Due date\":\"2026-12-01\",\"Completed\":false}. " +
-			"Columns match by name (case-insensitive) or column ID. Text takes a string; checkbox true/false; person a user ID or username (comma-separated or an array for several); " +
-			"date YYYY-MM-DD; select an option label; number and rating a number; link a URL or {\"url\":\"https://…\",\"name\":\"shown text\"}; email an address; phone a number; " +
+			"Columns match by name (case-insensitive) or column ID. Text takes markdown and replaces the whole cell: [shown text](https://…) and bare URLs become links, <@U…> and <#C…> mentions, **bold**, _italic_, `code`, ~~strike~~, " +
+			"and lines starting \"• \", \"- \" or \"1. \" become a bulleted or numbered list (read back with \"• \"); plain text is stored as is. Checkbox true/false; person a user ID or username (comma-separated or an array for several); " +
+			"date YYYY-MM-DD; select an option label; number and rating a number; link a URL, [shown text](URL) or {\"url\":\"https://…\",\"name\":\"shown text\"}, or an array of those for several links; email an address; phone a number; " +
 			"channel a channel ID or #name. null clears a cell. Message and attachment columns cannot be written. A column the List lacks can be added with lists_column_add."
 
 		if shouldAddTool(ToolListsList, enabledTools, "") {
@@ -636,7 +637,8 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 
 		if shouldAddTool(ToolListsItemsRead, enabledTools, "") {
 			s.AddTool(mcp.NewTool(ToolListsItemsRead,
-				mcp.WithDescription("Read a Slack List: its columns (name, type, select options, whether a cell takes several values) and its items as CSV with one column per List column. RowID identifies an item for lists_item_update and lists_item_delete."),
+				mcp.WithDescription("Read a Slack List: its columns in the order the List's grid shows them (name, type, select options, whether a cell takes several values, whether it wraps text) and its items as CSV with one column per List column. "+
+					"Text cells read as markdown that lists_item_update writes back unchanged. RowID identifies an item for lists_item_update and lists_item_delete."),
 				mcp.WithTitleAnnotation("Read Slack List Items"),
 				mcp.WithReadOnlyHintAnnotation(true),
 				listIDParam,
@@ -695,7 +697,7 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 
 		if listsWriteTool(ToolListsColumnUpdate) {
 			s.AddTool(mcp.NewTool(ToolListsColumnUpdate,
-				mcp.WithDescription("Rename a Slack List column, change its type, set a select column's options, or switch between one and several values. Only what you pass changes. "+
+				mcp.WithDescription("Rename a Slack List column, change its type, set a select column's options, switch between one and several values, move it in the List's grid, or wrap its text. Only what you pass changes. "+
 					"Changing the type blanks every value Slack cannot convert (an email column turned to text loses its addresses), so read the items first; the primary column's type cannot change. Returns the List's columns after the change."),
 				mcp.WithTitleAnnotation("Update Slack List Column"),
 				mcp.WithDestructiveHintAnnotation(true),
@@ -705,6 +707,8 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 				mcp.WithString("type", mcp.Description("New type, as for lists_column_add.")),
 				mcp.WithArray("options", mcp.Description(optionsDesc), mcp.WithStringItems()),
 				mcp.WithBoolean("multiple", mcp.Description(multipleDesc)),
+				mcp.WithNumber("position", mcp.Description("Where the column goes in the grid everyone sees (the All items view), counting from 1: 2 puts it right after the primary column, which always stays first.")),
+				mcp.WithBoolean("wrap", mcp.Description("true wraps the column's text onto several lines in the grid; false keeps one line.")),
 			), listsHandler.ListsColumnUpdateHandler)
 		}
 

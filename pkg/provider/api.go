@@ -260,6 +260,7 @@ type SlackAPI interface {
 	ListsColumnsCreate(ctx context.Context, listID, name, colType string, options map[string]any) (edge.ListFile, error)
 	ListsColumnsUpdate(ctx context.Context, listID, key, name, colType string, options map[string]any) (edge.ListFile, error)
 	ListsColumnsDelete(ctx context.Context, listID, key string) error
+	ListsViewsUpdateColumn(ctx context.Context, listID, viewID string, column map[string]any) (edge.ListFile, error)
 
 	// User groups API methods
 	GetUserGroupsContext(ctx context.Context, options ...slack.GetUserGroupsOption) ([]slack.UserGroup, error)
@@ -629,6 +630,10 @@ func (c *MCPSlackClient) ListsColumnsUpdate(ctx context.Context, listID, key, na
 
 func (c *MCPSlackClient) ListsColumnsDelete(ctx context.Context, listID, key string) error {
 	return c.edgeClient.ListsColumnsDelete(ctx, listID, key)
+}
+
+func (c *MCPSlackClient) ListsViewsUpdateColumn(ctx context.Context, listID, viewID string, column map[string]any) (edge.ListFile, error) {
+	return c.edgeClient.ListsViewsUpdateColumn(ctx, listID, viewID, column)
 }
 
 func (c *MCPSlackClient) GetUserGroupsContext(ctx context.Context, options ...slack.GetUserGroupsOption) ([]slack.UserGroup, error) {

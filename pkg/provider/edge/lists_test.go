@@ -179,3 +179,35 @@ func TestUnitListsRecordsListParsesLinkEmailPhoneChannel(t *testing.T) {
 	assert.Equal(t, []string{"+15555550123"}, f[2].Phone)
 	assert.Equal(t, []string{"C02AJDP9U"}, f[3].Channel)
 }
+
+func TestUnitListsViewsUpdateColumnWireFormat(t *testing.T) {
+	var form url.Values
+	var path string
+	cl := listsTestClient(t, `{"ok":true,"list":{"id":"F1"}}`, &form, &path)
+
+	_, err := cl.ListsViewsUpdateColumn(context.Background(), "F1", "View0CMMU964NQ", map[string]any{"key": "Col0CMGBUCTE2", "position": 5})
+	require.NoError(t, err)
+	assert.Equal(t, "/api/lists.views.update", path)
+	assert.Equal(t, "F1", form.Get("list_id"))
+	assert.Equal(t, "View0CMMU964NQ", form.Get("id"))
+	// The system "All items" view refuses id, visible and the columns array; a number position is an index.
+	assert.JSONEq(t, `{"key":"Col0CMGBUCTE2","position":5}`, form.Get("column"))
+	_, has := form["columns"]
+	assert.False(t, has)
+}
+
+func TestUnitListFileParsesViews(t *testing.T) {
+	var f ListFile
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"F1","list_metadata":{"schema":[],"views":[
+		{"id":"View0CMC0UK8GK","name":"Record","type":"record","columns":[{"visible":true,"key":"name","id":"Col1","position":"5000000000"}]},
+		{"id":"View0CMMU964NQ","name":"All items","type":"table","is_all_items_view":true,"columns":[
+			{"visible":true,"key":"name","id":"Col1","position":"5000000000","width":200},
+			{"visible":true,"key":"Col0CMJ5C7BDY","id":"Col2","position":"5000000001.V","should_wrap_text":true}]}]}}`), &f))
+	require.Len(t, f.ListMetadata.Views, 2)
+	v := f.ListMetadata.Views[1]
+	assert.True(t, v.IsAllItemsView)
+	assert.Equal(t, "5000000001.V", v.Columns[1].Position)
+	require.NotNil(t, v.Columns[1].ShouldWrapText)
+	assert.True(t, *v.Columns[1].ShouldWrapText)
+	assert.Nil(t, v.Columns[0].ShouldWrapText)
+}

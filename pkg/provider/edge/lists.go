@@ -43,6 +43,24 @@ type ListColumn struct {
 	Options   *ListColumnOptions `json:"options,omitempty"`
 }
 
+// ListViewColumn places one column in a view; Position strings sort in display order.
+type ListViewColumn struct {
+	ID             string   `json:"id"`
+	Key            string   `json:"key"`
+	Position       string   `json:"position"`
+	Visible        bool     `json:"visible"`
+	Width          *float64 `json:"width,omitempty"`
+	ShouldWrapText *bool    `json:"should_wrap_text,omitempty"`
+}
+
+type ListView struct {
+	ID             string           `json:"id"`
+	Name           string           `json:"name"`
+	Type           string           `json:"type"`
+	IsAllItemsView bool             `json:"is_all_items_view"`
+	Columns        []ListViewColumn `json:"columns"`
+}
+
 type ListFile struct {
 	ID           string `json:"id"`
 	Title        string `json:"title"`
@@ -51,6 +69,7 @@ type ListFile struct {
 	Permalink    string `json:"permalink"`
 	ListMetadata struct {
 		Schema []ListColumn `json:"schema"`
+		Views  []ListView   `json:"views"`
 	} `json:"list_metadata"`
 	ListLimits struct {
 		RowCount int `json:"row_count"`
@@ -66,10 +85,34 @@ type ListLink struct {
 	DisplayName string `json:"displayName,omitempty"`
 }
 
+// RichTextBlock is one Block Kit rich_text block as a text cell stores it.
+type RichTextBlock struct {
+	Type     string            `json:"type"`
+	Elements []RichTextElement `json:"elements"`
+}
+
+// RichTextElement covers sections, lists, quotes, preformatted blocks and their inline elements.
+type RichTextElement struct {
+	Type        string            `json:"type"`
+	Text        string            `json:"text,omitempty"`
+	URL         string            `json:"url,omitempty"`
+	UserID      string            `json:"user_id,omitempty"`
+	ChannelID   string            `json:"channel_id,omitempty"`
+	UsergroupID string            `json:"usergroup_id,omitempty"`
+	Name        string            `json:"name,omitempty"`
+	Range       string            `json:"range,omitempty"`
+	Fallback    string            `json:"fallback,omitempty"`
+	Style       json.RawMessage   `json:"style,omitempty"`
+	Indent      int               `json:"indent,omitempty"`
+	Offset      int               `json:"offset,omitempty"`
+	Elements    []RichTextElement `json:"elements,omitempty"`
+}
+
 type ListField struct {
 	ColumnID string           `json:"column_id"`
 	Key      string           `json:"key"`
 	Text     string           `json:"text,omitempty"`
+	RichText []RichTextBlock  `json:"rich_text,omitempty"`
 	Value    json.RawMessage  `json:"value,omitempty"`
 	Checkbox *bool            `json:"checkbox,omitempty"`
 	User     []string         `json:"user,omitempty"`
@@ -261,4 +304,16 @@ func (cl *Client) ListsColumnsUpdate(ctx context.Context, listID, key, name, col
 func (cl *Client) ListsColumnsDelete(ctx context.Context, listID, key string) error {
 	var r baseResponse
 	return cl.postLists(ctx, "lists.columns.delete", url.Values{"list_id": {listID}, "key": {key}}, &r)
+}
+
+// ListsViewsUpdateColumn changes one column of a view: {"key", "position": index} moves it,
+// {"key", "should_wrap_text": bool} wraps it. The system All items view takes nothing else.
+func (cl *Client) ListsViewsUpdateColumn(ctx context.Context, listID, viewID string, column map[string]any) (ListFile, error) {
+	b, err := json.Marshal(column)
+	if err != nil {
+		return ListFile{}, err
+	}
+	var r listsCreateResponse
+	err = cl.postLists(ctx, "lists.views.update", url.Values{"list_id": {listID}, "id": {viewID}, "column": {string(b)}}, &r)
+	return r.List, err
 }

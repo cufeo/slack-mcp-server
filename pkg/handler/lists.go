@@ -149,7 +149,7 @@ func (h *ListsHandler) ListsItemsReadHandler(ctx context.Context, request mcp.Ca
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "List: %s (%s)\n\nColumns:\n%s\nItems:\n%s", info.Title, listID,
-		schemaCSV(info.ListMetadata.Schema), recordsCSV(info.ListMetadata.Schema, resp.Records, h.refs()))
+		schemaCSV(gridSchema(info), gridView(info)), recordsCSV(gridSchema(info), resp.Records, h.refs()))
 	if next := resp.ResponseMetadata.NextCursor; next != "" {
 		fmt.Fprintf(&b, "\nnext_cursor: %s\n", next)
 	}
@@ -280,7 +280,7 @@ func (h *ListsHandler) ListsColumnAddHandler(ctx context.Context, request mcp.Ca
 	if err != nil {
 		return mcp.NewToolResultText(fmt.Sprintf("Added column %q (%s) to List %s", name, typ, listID)), nil
 	}
-	return mcp.NewToolResultText(fmt.Sprintf("Added column %q (%s) to List %s.\n\nColumns:\n%s", col.Name, col.Type, listID, schemaCSV(f.ListMetadata.Schema))), nil
+	return mcp.NewToolResultText(fmt.Sprintf("Added column %q (%s) to List %s.\n\nColumns:\n%s", col.Name, col.Type, listID, schemaCSV(gridSchema(f), gridView(f)))), nil
 }
 
 func (h *ListsHandler) ListsColumnUpdateHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -302,8 +302,12 @@ func (h *ListsHandler) ListsColumnUpdateHandler(ctx context.Context, request mcp
 	if multi && multiple == nil {
 		multiple = &multi
 	}
-	if newName == "" && typ == "" && labels == nil && multiple == nil {
-		return nil, errors.New("nothing to change: give name, type, options or multiple")
+	position, wrap, err := viewArgs(request)
+	if err != nil {
+		return nil, err
+	}
+	if newName == "" && typ == "" && labels == nil && multiple == nil && position == nil && wrap == nil {
+		return nil, errors.New("nothing to change: give name, type, options, multiple, position or wrap")
 	}
 	info, err := h.apiProvider.Slack().ListsInfo(ctx, listID)
 	if err != nil {
@@ -332,11 +336,125 @@ func (h *ListsHandler) ListsColumnUpdateHandler(ctx context.Context, request mcp
 			return nil, err
 		}
 	}
-	f, err := h.apiProvider.Slack().ListsColumnsUpdate(ctx, listID, col.Key, newName, typ, opts)
+	changes, err := viewColumnChanges(info, col, position, wrap)
 	if err != nil {
-		return nil, fmt.Errorf("failed to update column %q in List %s: %v", col.Name, listID, err)
+		return nil, err
 	}
-	return mcp.NewToolResultText(fmt.Sprintf("Updated column %q in List %s.\n\nColumns:\n%s", col.Name, listID, schemaCSV(f.ListMetadata.Schema))), nil
+	f := info
+	if newName != "" || typ != "" || opts != nil {
+		if f, err = h.apiProvider.Slack().ListsColumnsUpdate(ctx, listID, col.Key, newName, typ, opts); err != nil {
+			return nil, fmt.Errorf("failed to update column %q in List %s: %v", col.Name, listID, err)
+		}
+	}
+	view := gridView(info)
+	for _, c := range changes {
+		if f, err = h.apiProvider.Slack().ListsViewsUpdateColumn(ctx, listID, view.ID, c); err != nil {
+			return nil, fmt.Errorf("failed to change column %q in the %q view of List %s: %v", col.Name, view.Name, listID, err)
+		}
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("Updated column %q in List %s.\n\nColumns, in grid order:\n%s", col.Name, listID, schemaCSV(gridSchema(f), gridView(f)))), nil
+}
+
+// viewArgs reads position (1 = first column of the grid) and wrap; nil when absent.
+func viewArgs(request mcp.CallToolRequest) (*int, *bool, error) {
+	args := request.GetArguments()
+	var position *int
+	if v, ok := args["position"]; ok && v != nil {
+		ns, err := asNumbers(v)
+		if err != nil || len(ns) != 1 || ns[0] != float64(int(ns[0])) {
+			return nil, nil, fmt.Errorf("position must be a whole number, got %v", v)
+		}
+		n := int(ns[0])
+		position = &n
+	}
+	var wrap *bool
+	if v, ok := args["wrap"]; ok && v != nil {
+		b, err := asBool(v)
+		if err != nil {
+			return nil, nil, fmt.Errorf("wrap: %v", err)
+		}
+		wrap = &b
+	}
+	return position, wrap, nil
+}
+
+// gridView is the view the List opens in: its system All items view, else its first table view.
+func gridView(f edge.ListFile) *edge.ListView {
+	views := f.ListMetadata.Views
+	for i := range views {
+		if views[i].IsAllItemsView {
+			return &views[i]
+		}
+	}
+	for i := range views {
+		if views[i].Type == "table" {
+			return &views[i]
+		}
+	}
+	return nil
+}
+
+func sortedViewColumns(v *edge.ListView) []edge.ListViewColumn {
+	if v == nil {
+		return nil
+	}
+	cols := slices.Clone(v.Columns)
+	slices.SortStableFunc(cols, func(a, b edge.ListViewColumn) int { return strings.Compare(a.Position, b.Position) })
+	return cols
+}
+
+// gridSchema orders the schema as the grid shows it; columns the view does not place go last.
+func gridSchema(f edge.ListFile) []edge.ListColumn {
+	schema := f.ListMetadata.Schema
+	rank := map[string]int{}
+	for i, c := range sortedViewColumns(gridView(f)) {
+		rank[c.ID] = i
+	}
+	out := slices.Clone(schema)
+	slices.SortStableFunc(out, func(a, b edge.ListColumn) int {
+		ra, oka := rank[a.ID]
+		rb, okb := rank[b.ID]
+		switch {
+		case oka && okb:
+			return ra - rb
+		case oka:
+			return -1
+		case okb:
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+// viewColumnChanges turns position and wrap into lists.views.update column payloads.
+// Slack moves a column by the 0-based index it should take among the view's columns.
+func viewColumnChanges(f edge.ListFile, col edge.ListColumn, position *int, wrap *bool) ([]map[string]any, error) {
+	if position == nil && wrap == nil {
+		return nil, nil
+	}
+	cols := sortedViewColumns(gridView(f))
+	at := slices.IndexFunc(cols, func(c edge.ListViewColumn) bool { return c.ID == col.ID })
+	if at < 0 {
+		return nil, fmt.Errorf("column %q is not in the List's grid view", col.Name)
+	}
+	var out []map[string]any
+	if position != nil {
+		switch {
+		case col.IsPrimary:
+			return nil, fmt.Errorf("column %q is the primary column; it always stays first", col.Name)
+		case *position == 1:
+			return nil, fmt.Errorf("the first place belongs to the primary column; give a position between 2 and %d", len(cols))
+		case *position < 1 || *position > len(cols):
+			return nil, fmt.Errorf("position must be between 2 and %d", len(cols))
+		case *position-1 != at:
+			out = append(out, map[string]any{"key": col.Key, "position": *position - 1})
+		}
+	}
+	if wrap != nil {
+		out = append(out, map[string]any{"key": col.Key, "should_wrap_text": *wrap})
+	}
+	return out, nil
 }
 
 func (h *ListsHandler) ListsColumnDeleteHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -647,7 +765,7 @@ func cellValue(col edge.ListColumn, v any, r refs) (string, any, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		return "rich_text", richText(s), nil
+		return "rich_text", markdownToRichText(s), nil
 	case "checkbox", "todo_completed":
 		b, err := asBool(v)
 		return "checkbox", b, err
@@ -697,11 +815,21 @@ func cellValue(col edge.ListColumn, v any, r refs) (string, any, error) {
 		ns, err := asNumbers(v)
 		return col.Type, ns, err
 	case "link":
-		l, err := asLink(v)
-		if err != nil || l == nil {
-			return "link", []any{}, err
+		items, ok := v.([]any)
+		if !ok {
+			items = []any{v}
 		}
-		return "link", []any{l}, nil
+		links := []any{}
+		for _, it := range items {
+			l, err := asLink(it)
+			if err != nil {
+				return "", nil, err
+			}
+			if l != nil {
+				links = append(links, l)
+			}
+		}
+		return "link", links, nil
 	case "email":
 		ss, err := asOne(v)
 		for _, e := range ss {
@@ -744,7 +872,7 @@ func asOne(v any) ([]string, error) {
 	return ss, err
 }
 
-// asLink takes a URL, or {"url": …, "name": shown text}; nil or "" clears.
+// asLink takes a URL, [shown text](URL), or {"url": …, "name": shown text}; nil or "" clears.
 func asLink(v any) (map[string]any, error) {
 	var u, name string
 	switch x := v.(type) {
@@ -752,6 +880,9 @@ func asLink(v any) (map[string]any, error) {
 		return nil, nil
 	case string:
 		u = x
+		if m := mdLinkRe.FindStringSubmatch(strings.TrimSpace(x)); m != nil && len(m[0]) == len(strings.TrimSpace(x)) {
+			u, name = m[2], m[1]
+		}
 	case map[string]any:
 		s, _ := x["url"].(string)
 		n, _ := x["name"].(string)
@@ -786,19 +917,6 @@ func choiceValue(col edge.ListColumn, s string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%q is not an option; options are: %s", s, strings.Join(labels, ", "))
-}
-
-func richText(s string) []any {
-	if s == "" {
-		return []any{}
-	}
-	return []any{map[string]any{
-		"type": "rich_text",
-		"elements": []any{map[string]any{
-			"type":     "rich_text_section",
-			"elements": []any{map[string]any{"type": "text", "text": s}},
-		}},
-	}}
 }
 
 func asString(v any) (string, error) {
@@ -887,7 +1005,13 @@ func asNumbers(v any) ([]float64, error) {
 	return nil, fmt.Errorf("expected a number, got %T", v)
 }
 
-func schemaCSV(schema []edge.ListColumn) string {
+func schemaCSV(schema []edge.ListColumn, view *edge.ListView) string {
+	wrapped := map[string]bool{}
+	if view != nil {
+		for _, c := range view.Columns {
+			wrapped[c.ID] = c.ShouldWrapText != nil && *c.ShouldWrapText
+		}
+	}
 	rows := make([][]string, 0, len(schema))
 	for _, c := range schema {
 		var opts []string
@@ -900,9 +1024,9 @@ func schemaCSV(schema []edge.ListColumn) string {
 		if c.Options != nil && c.Options.Format != "" {
 			multiple = strconv.FormatBool(strings.HasPrefix(c.Options.Format, "multi"))
 		}
-		rows = append(rows, []string{c.Name, c.Type, strings.Join(opts, "|"), multiple})
+		rows = append(rows, []string{c.Name, c.Type, strings.Join(opts, "|"), multiple, strconv.FormatBool(wrapped[c.ID])})
 	}
-	return writeCSV([]string{"Column", "Type", "Options", "Multiple"}, rows)
+	return writeCSV([]string{"Column", "Type", "Options", "Multiple", "Wrap"}, rows)
 }
 
 func recordsCSV(schema []edge.ListColumn, records []edge.ListRecord, rs refs) string {
@@ -932,6 +1056,8 @@ func recordsCSV(schema []edge.ListColumn, records []edge.ListRecord, rs refs) st
 
 func fieldText(col edge.ListColumn, f edge.ListField, r refs) string {
 	switch {
+	case len(f.RichText) > 0:
+		return richTextToMarkdown(f.RichText)
 	case f.Checkbox != nil:
 		return strconv.FormatBool(*f.Checkbox)
 	case f.User != nil:

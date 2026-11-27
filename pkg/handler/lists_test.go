@@ -473,5 +473,22 @@ func TestUnitSchemaCSVShowsWhichColumnsTakeSeveralValues(t *testing.T) {
 		{Name: "Owner", Type: "user", Options: &edge.ListColumnOptions{Format: "single_entity"}},
 		{Name: "Notes", Type: "text"},
 	}
-	assert.Equal(t, "Column,Type,Options,Multiple\nPlatform,select,iOS|Android,true\nTester,user,,true\nOwner,user,,false\nNotes,text,,\n", schemaCSV(schema))
+	assert.Equal(t, "Column,Type,Options,Multiple,Wrap\nPlatform,select,iOS|Android,true,false\nTester,user,,true,false\nOwner,user,,false,false\nNotes,text,,,false\n", schemaCSV(schema, nil))
+}
+
+func TestUnitBuildCellsSeveralLinksInOneCell(t *testing.T) {
+	cells, err := buildCells(testSchema, map[string]any{"Release link": []any{
+		"https://x.io/AIR-1",
+		map[string]any{"url": "https://x.io/AIR-2", "name": "AIR-2"},
+		"[AIR-3](https://x.io/AIR-3)",
+	}}, "Rec0CMM019TJQ", testRefs)
+	require.NoError(t, err)
+	b, err := json.Marshal(cells[0]["link"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"original_url":"https://x.io/AIR-1","display_as_url":true},
+		{"original_url":"https://x.io/AIR-2","display_as_url":false,"display_name":"AIR-2"},
+		{"original_url":"https://x.io/AIR-3","display_as_url":false,"display_name":"AIR-3"}]`, string(b))
+
+	_, err = buildCells(testSchema, map[string]any{"Release link": []any{"https://x.io/1", "nope"}}, "Rec0CMM019TJQ", testRefs)
+	assert.ErrorContains(t, err, "not a full URL")
 }
